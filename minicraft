@@ -1,0 +1,170 @@
+index.html
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>MiniCraft 3D</title>
+  <style>
+    html, body { margin: 0; padding: 0; height: 100%; background: #87ceeb; font-family: system-ui; }
+    #ui { position: fixed; left: 12px; top: 12px; background: rgba(0,0,0,0.5); color: #fff; padding: 10px 12px; border-radius: 12px; box-shadow: 0 10px 25px rgba(0,0,0,.25);} 
+    #crosshair { position: fixed; left: 50%; top: 50%; transform: translate(-50%, -50%); font-size: 18px; color: #000; pointer-events: none; }
+    canvas { display: block; }
+    button { border-radius: 10px; border: 0; padding: 8px 12px; cursor: pointer; }
+  </style>
+</head>
+<body>
+  <div id="ui">
+    <div><b>MiniCraft 3D</b></div>
+    <div>WASD: move • Mouse: look</div>
+    <div>Click: break • Right‑click: place</div>
+    <div>1–3: block type</div>
+    <button id="lock">Click to Play</button>
+  </div>
+  <div id="crosshair">+</div>
+
+  <script src="https://cdn.jsdelivr.net/npm/three@0.158.0/build/three.min.js"></script>
+  <script>
+    // --- Basic Three.js setup ---
+    const scene = new THREE.Scene();
+    scene.fog = new THREE.Fog(0x87ceeb, 20, 80);
+
+    const camera = new THREE.PerspectiveCamera(75, window.innerWidth/window.innerHeight, 0.1, 200);
+    camera.position.set(0, 2, 5);
+
+    const renderer = new THREE.WebGLRenderer({ antialias: true });
+    renderer.setSize(window.innerWidth, window.innerHeight);
+    renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+    document.body.appendChild(renderer.domElement);
+
+    // Lights
+    scene.add(new THREE.AmbientLight(0xffffff, 0.6));
+    const sun = new THREE.DirectionalLight(0xffffff, 0.8);
+    sun.position.set(10, 20, 10);
+    scene.add(sun);
+
+    // --- Blocks ---
+    const BLOCK = { GRASS: 1, DIRT: 2, STONE: 3 };
+    let currentBlock = BLOCK.GRASS;
+
+    const materials = {
+      [BLOCK.GRASS]: new THREE.MeshLambertMaterial({ color: 0x55aa55 }),
+      [BLOCK.DIRT]: new THREE.MeshLambertMaterial({ color: 0x8b5a2b }),
+      [BLOCK.STONE]: new THREE.MeshLambertMaterial({ color: 0x888888 })
+    };
+
+    const geo = new THREE.BoxGeometry(1,1,1);
+    const blocks = new Map(); // key: x,y,z
+
+    function key(x,y,z){ return `${x},${y},${z}`; }
+
+    function addBlock(x,y,z,type){
+      const k = key(x,y,z);
+      if (blocks.has(k)) return;
+      const m = new THREE.Mesh(geo, materials[type]);
+      m.position.set(x+0.5, y+0.5, z+0.5);
+      m.userData = { x, y, z, type };
+      scene.add(m);
+      blocks.set(k, m);
+    }
+
+    function removeBlock(x,y,z){
+      const k = key(x,y,z);
+      const m = blocks.get(k);
+      if (!m) return;
+      scene.remove(m);
+      blocks.delete(k);
+    }
+
+    // --- World generation (flat) ---
+    const SIZE = 20;
+    for (let x=-SIZE; x<=SIZE; x++){
+      for (let z=-SIZE; z<=SIZE; z++){
+        addBlock(x, 0, z, BLOCK.GRASS);
+        addBlock(x, -1, z, BLOCK.DIRT);
+        addBlock(x, -2, z, BLOCK.STONE);
+      }
+    }
+
+    // --- Controls (simple FPS) ---
+    const velocity = new THREE.Vector3();
+    const direction = new THREE.Vector3();
+    const keys = {};
+    let pitch = 0, yaw = 0;
+
+    document.addEventListener('keydown', e => keys[e.code] = true);
+    document.addEventListener('keyup', e => keys[e.code] = false);
+
+    // Pointer lock
+    const lockBtn = document.getElementById('lock');
+    lockBtn.onclick = () => renderer.domElement.requestPointerLock();
+    document.addEventListener('pointerlockchange', () => {
+      lockBtn.style.display = document.pointerLockElement ? 'none' : 'block';
+    });
+
+    document.addEventListener('mousemove', e => {
+      if (!document.pointerLockElement) return;
+      yaw -= e.movementX * 0.002;
+      pitch -= e.movementY * 0.002;
+      pitch = Math.max(-Math.PI/2, Math.min(Math.PI/2, pitch));
+      camera.rotation.set(pitch, yaw, 0, 'YXZ');
+    });
+
+    // Raycaster for block interaction
+    const raycaster = new THREE.Raycaster();
+
+    window.addEventListener('mousedown', e => {
+      if (!document.pointerLockElement) return;
+      raycaster.setFromCamera(new THREE.Vector2(0,0), camera);
+      const hits = raycaster.intersectObjects([...blocks.values()]);
+      if (!hits.length) return;
+      const hit = hits[0].object;
+      const { x,y,z } = hit.userData;
+      if (e.button === 0) { // break
+        removeBlock(x,y,z);
+      } else if (e.button === 2) { // place
+        const n = hits[0].face.normal;
+        addBlock(x + n.x, y + n.y, z + n.z, currentBlock);
+      }
+    });
+    window.addEventListener('contextmenu', e => e.preventDefault());
+
+    // Block selection
+    document.addEventListener('keydown', e => {
+      if (e.code === 'Digit1') currentBlock = BLOCK.GRASS;
+      if (e.code === 'Digit2') currentBlock = BLOCK.DIRT;
+      if (e.code === 'Digit3') currentBlock = BLOCK.STONE;
+    });
+
+    // Resize
+    window.addEventListener('resize', () => {
+      camera.aspect = window.innerWidth/window.innerHeight;
+      camera.updateProjectionMatrix();
+      renderer.setSize(window.innerWidth, window.innerHeight);
+    });
+
+    // --- Game loop ---
+    const clock = new THREE.Clock();
+    function animate(){
+      requestAnimationFrame(animate);
+      const dt = clock.getDelta();
+
+      direction.set(0,0,0);
+      if (keys['KeyW']) direction.z -= 1;
+      if (keys['KeyS']) direction.z += 1;
+      if (keys['KeyA']) direction.x -= 1;
+      if (keys['KeyD']) direction.x += 1;
+      direction.normalize();
+
+      const speed = 6;
+      velocity.x = direction.x * speed * dt;
+      velocity.z = direction.z * speed * dt;
+      camera.translateX(velocity.x);
+      camera.translateZ(velocity.z);
+
+      renderer.render(scene, camera);
+    }
+    animate();
+  </script>
+</body>
+</html>
